@@ -2,7 +2,7 @@
 
 **What it is:** דף שעוזר לסטודנט לבנות מערכת שעות שבועית מתוך רשימת קורסים. יש בו רשימת קורסים, מערכת שבועית, סימון חפיפות וסיכום. הבחירות לא נשמרות אחרי שסוגרים את הדף.
 
-**Link:** not published yet.
+**Link:** https://straussh220.github.io/course-schedule/
 
 **How to open it:** double-click `index.html`. Nothing to install.
 
