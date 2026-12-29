@@ -170,7 +170,7 @@
       <h2>המערכת השבועית</h2>
       <button class="action" id="export">ייצוא</button>
       <button class="action" id="import">ייבוא</button>
-      <input type="file" id="import-file" accept=".json,application/json" hidden>
+      <input type="file" id="import-file" accept=".txt,.json,text/plain,application/json" hidden>
     </div>
     <p class="message" id="message" role="status"></p>
     <div class="conflicts" id="conflicts" role="status"></div>
@@ -441,7 +441,10 @@ function renderSummary() {
 }
 
 // ===== ייצוא וייבוא =====
-const FILE_APP = "course-schedule", SEMESTER = "b"; // בסמסטר חדש מחליפים את SEMESTER
+// הקובץ הוא טקסט בעברית: אנשים קוראים את הכול, והדף קורא רק שמות קורסים ומספרי קבוצות.
+// בסמסטר חדש מחליפים את SEMESTER ואת SEMESTER_LETTER.
+const FILE_APP = "course-schedule", SEMESTER = "b", SEMESTER_LETTER = "ב";
+const FILE_TITLE = `מערכת שעות – סמסטר ${SEMESTER_LETTER}׳`;
 
 function showMessage(text, isError = false) {
   const message = document.getElementById("message");
@@ -450,41 +453,76 @@ function showMessage(text, isError = false) {
 }
 
 function exportText() {
+  const line = (label, group) => group
+    ? [`${label} ${group[0]}`, group[1], group[2].map(([day, from, to]) => `יום ${day}׳ ${hour(from)} עד ${hour(to)}`).join(", "), group[3]].join(" | ")
+    : `חסר ${label}`;
+  const parts = COURSES.filter(course => (chosen[course.id] || {}).lecture).map(course => {
+    const pick = chosen[course.id];
+    return [
+      course.name,
+      line("הרצאה", course.lectures.find(g => g[0] === pick.lecture)),
+      line("תרגול", course.tutorials.find(g => g[0] === pick.tutorial))
+    ].join("\r\n");
+  });
+  return [FILE_TITLE, ...parts].join("\r\n\r\n") + "\r\n";
+}
+
+const WRONG_FILE = "הקובץ לא מתאים. צריך לבחור קובץ שיוצא מהדף הזה.";
+const OTHER_SEMESTER = "הקובץ הוא של סמסטר אחר, ולכן אי אפשר לטעון אותו.";
+
+// מתעלם מהבדלים שלא רואים: רווחים, סוגי גרשיים ומקפים, ותווי כיוון נסתרים
+const clean = text => text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
+  .replace(/[׳'’‘`]/g, "'").replace(/''|[״"”“]/g, '"').replace(/[–—־]/g, "-").replace(/\s+/g, " ").trim();
+
+// קורא את קובץ הטקסט. מחזיר { מזהה קורס: { lecture, tutorial } }
+function parseText(text) {
+  const lines = text.split(/\r?\n/).map(clean).filter(Boolean);
+  const title = lines.shift() || "";
+  if (title !== clean(FILE_TITLE)) throw new Error(title.startsWith("מערכת שעות - סמסטר") ? OTHER_SEMESTER : WRONG_FILE);
   const courses = {};
-  for (const course of COURSES) {
-    const pick = chosen[course.id] || {};
-    if (pick.lecture) courses[course.id] = { lecture: pick.lecture, tutorial: pick.tutorial };
+  let current = null;
+  for (const line of lines) {
+    const course = COURSES.find(c => clean(c.name) === line);
+    const group = line.match(/^(הרצאה|תרגול) (\d+)( ?\|.*)?$/);
+    const kind = group && (group[1] === "הרצאה" ? "lecture" : "tutorial");
+    if (course && !courses[course.id]) current = courses[course.id] = {};
+    else if (group && current && current[kind] === undefined) current[kind] = Number(group[2]);
+    else if (line !== "חסר תרגול" || !current) throw new Error(`לא הבנתי את השורה "${line.slice(0, 40)}", ולכן שום דבר לא נטען.`);
   }
-  return JSON.stringify({ app: FILE_APP, semester: SEMESTER, courses }, null, 2);
+  return courses;
+}
+
+// קבצים ישנים, מלפני המעבר לטקסט
+function parseJson(text) {
+  let data;
+  try { data = JSON.parse(text); } catch { throw new Error(WRONG_FILE); }
+  if (data.app !== FILE_APP || !data.courses || typeof data.courses !== "object") throw new Error(WRONG_FILE);
+  if (data.semester !== SEMESTER) throw new Error(OTHER_SEMESTER);
+  return data.courses;
 }
 
 // בודק את כל הקובץ לפני שמשנים משהו. מחזיר את הבחירות, או זורק שגיאה עם הסבר.
 function readImport(text) {
-  const wrong = "הקובץ לא מתאים. צריך לבחור קובץ שיוצא מהדף הזה.";
-  let data;
-  try { data = JSON.parse(text); } catch { throw new Error(wrong); }
-  if (!data || data.app !== FILE_APP || !data.courses || typeof data.courses !== "object") throw new Error(wrong);
-  if (data.semester !== SEMESTER) throw new Error("הקובץ הוא של סמסטר אחר, ולכן אי אפשר לטעון אותו.");
+  const courses = text.trim().startsWith("{") ? parseJson(text) : parseText(text);
   const result = {};
-  for (const [id, pick] of Object.entries(data.courses)) {
+  for (const [id, pick] of Object.entries(courses)) {
     const course = COURSES.find(c => c.id === id);
-    const lecture = course && pick && course.lectures.find(g => g[0] === pick.lecture);
-    if (!lecture) throw new Error(wrong);
-    result[id] = { lecture: pick.lecture };
-    if (pick.tutorial === undefined) continue;
+    if (!course || !pick) throw new Error(WRONG_FILE);
+    const lecture = course.lectures.find(g => g[0] === pick.lecture);
     const tutorial = course.tutorials.find(g => g[0] === pick.tutorial);
-    if (!tutorial || String(pick.tutorial)[0] !== String(pick.lecture)) throw new Error(wrong);
-    result[id].tutorial = pick.tutorial;
+    const tutorialFits = pick.tutorial === undefined || (tutorial && String(pick.tutorial)[0] === String(pick.lecture));
+    if (!lecture || !tutorialFits) throw new Error(`הקבוצות של ${course.name} בקובץ לא מתאימות לרשימת הקורסים, ולכן שום דבר לא נטען.`);
+    result[id] = { lecture: pick.lecture, tutorial: pick.tutorial };
   }
-  if (!Object.keys(result).length) throw new Error(wrong);
+  if (!Object.keys(result).length) throw new Error(WRONG_FILE);
   return result;
 }
 
 document.getElementById("export").addEventListener("click", () => {
-  const url = URL.createObjectURL(new Blob([exportText()], { type: "application/json" }));
+  const url = URL.createObjectURL(new Blob(["\ufeff" + exportText()], { type: "text/plain;charset=utf-8" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = "מערכת-סמסטר-ב.json";
+  link.download = `מערכת-סמסטר-${SEMESTER_LETTER}.txt`;
   document.body.append(link);
   link.click();
   link.remove();
