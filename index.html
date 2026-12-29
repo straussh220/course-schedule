@@ -84,6 +84,14 @@
 
   .schedule { flex: 1; min-width: 0; }
   .schedule h2 { margin: 0 0 10px; font-size: 1.15rem; }
+  .schedule-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .schedule-head h2 { flex: 1; margin: 0; }
+  .action { min-height: 44px; padding: 6px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font-weight: 600; }
+  .action:hover:not(:disabled) { border-color: var(--ink); }
+  .action:disabled { color: #8b9598; cursor: default; }
+  .message { margin: 0 0 10px; }
+  .message:empty { display: none; }
+  .message.error { color: var(--red); font-weight: 600; }
   .conflicts:not(:empty) {
     margin-bottom: 12px;
     padding: 10px 14px;
@@ -158,7 +166,13 @@
 <div class="layout">
   <aside class="courses" id="courses" aria-label="רשימת הקורסים"></aside>
   <main class="schedule">
-    <h2>המערכת השבועית</h2>
+    <div class="schedule-head">
+      <h2>המערכת השבועית</h2>
+      <button class="action" id="export">ייצוא</button>
+      <button class="action" id="import">ייבוא</button>
+      <input type="file" id="import-file" accept=".json,application/json" hidden>
+    </div>
+    <p class="message" id="message" role="status"></p>
     <div class="conflicts" id="conflicts" role="status"></div>
     <div class="scroll" tabindex="0" role="region" aria-label="המערכת השבועית"><div class="week" id="week"></div></div>
     <h2 class="summary-title">מה בחרתי</h2>
@@ -287,6 +301,7 @@ function render() {
   if (again) again.focus({ preventScroll: true });
   renderWeek();
   renderSummary();
+  document.getElementById("export").disabled = !COURSES.some(course => (chosen[course.id] || {}).lecture);
 }
 
 // ===== המערכת השבועית =====
@@ -400,6 +415,7 @@ list.addEventListener("click", event => {
     // שינוי הרצאה מוחק את התרגול, כי הוא שייך להרצאה הקודמת
     chosen[course] = kind === "lecture" ? { lecture: next } : { lecture: current.lecture, tutorial: next };
   }
+  showMessage("");
   render();
 });
 
@@ -423,6 +439,75 @@ function renderSummary() {
   else if (rest.length) html += `<p class="rest">קורסים שעוד לא בחרת: ${rest.map(course => course.name).join(", ")}</p>`;
   document.getElementById("summary").innerHTML = html;
 }
+
+// ===== ייצוא וייבוא =====
+const FILE_APP = "course-schedule", SEMESTER = "b"; // בסמסטר חדש מחליפים את SEMESTER
+
+function showMessage(text, isError = false) {
+  const message = document.getElementById("message");
+  message.textContent = text;
+  message.classList.toggle("error", isError);
+}
+
+function exportText() {
+  const courses = {};
+  for (const course of COURSES) {
+    const pick = chosen[course.id] || {};
+    if (pick.lecture) courses[course.id] = { lecture: pick.lecture, tutorial: pick.tutorial };
+  }
+  return JSON.stringify({ app: FILE_APP, semester: SEMESTER, courses }, null, 2);
+}
+
+// בודק את כל הקובץ לפני שמשנים משהו. מחזיר את הבחירות, או זורק שגיאה עם הסבר.
+function readImport(text) {
+  const wrong = "הקובץ לא מתאים. צריך לבחור קובץ שיוצא מהדף הזה.";
+  let data;
+  try { data = JSON.parse(text); } catch { throw new Error(wrong); }
+  if (!data || data.app !== FILE_APP || !data.courses || typeof data.courses !== "object") throw new Error(wrong);
+  if (data.semester !== SEMESTER) throw new Error("הקובץ הוא של סמסטר אחר, ולכן אי אפשר לטעון אותו.");
+  const result = {};
+  for (const [id, pick] of Object.entries(data.courses)) {
+    const course = COURSES.find(c => c.id === id);
+    const lecture = course && pick && course.lectures.find(g => g[0] === pick.lecture);
+    if (!lecture) throw new Error(wrong);
+    result[id] = { lecture: pick.lecture };
+    if (pick.tutorial === undefined) continue;
+    const tutorial = course.tutorials.find(g => g[0] === pick.tutorial);
+    if (!tutorial || String(pick.tutorial)[0] !== String(pick.lecture)) throw new Error(wrong);
+    result[id].tutorial = pick.tutorial;
+  }
+  if (!Object.keys(result).length) throw new Error(wrong);
+  return result;
+}
+
+document.getElementById("export").addEventListener("click", () => {
+  const url = URL.createObjectURL(new Blob([exportText()], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "מערכת-סמסטר-ב.json";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  showMessage("המערכת יוצאה לקובץ. בדרך כלל הוא נשמר בתיקיית ההורדות.");
+});
+
+const fileInput = document.getElementById("import-file");
+document.getElementById("import").addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", async () => {
+  const file = fileInput.files[0];
+  if (!file) return;
+  try {
+    const result = readImport(await file.text());
+    for (const id in chosen) delete chosen[id];
+    Object.assign(chosen, result);
+    render();
+    showMessage("המערכת נטענה מהקובץ.");
+  } catch (error) {
+    showMessage(error.message, true);
+  }
+  fileInput.value = ""; // כדי שאפשר יהיה לבחור שוב את אותו קובץ
+});
 
 render();
 </script>

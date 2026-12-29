@@ -1,6 +1,7 @@
 # Changelog
 <!-- Newest first. One line per change: date, what changed, which requirement. Claude adds a line after every change. -->
 <!-- Example: - 2026-11-24: Added the score screen (R3) -->
+- 2026-12-29: ייצוא המערכת לקובץ וייבוא ממנו, והועלה לקישור (R8, R9)
 - 2026-12-29: הדף פורסם ב-GitHub Pages והקישור נוסף ל-README
 - 2026-12-29: הסטודנט בדק ואישר: R4 עבר
 - 2026-12-29: שלב 6 – התאמה לטלפון: כל חמשת הימים נכנסים למסך בלי גלילה הצידה, חוץ מכשיש חפיפה (R2, R5)
